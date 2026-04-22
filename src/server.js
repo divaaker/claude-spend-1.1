@@ -1,38 +1,19 @@
 const express = require('express');
 const path = require('path');
+const { createDataRouter } = require('./server/routes/data');
 function createServer() {
   const app = express();
 
-  // Cache parsed data (reparse on demand via refresh endpoint)
-  let cachedData = null;
-
-  function friendlyError(err) {
-    const msg = err.message || String(err);
-    if (err.code === 'ENOENT') return { error: 'Claude Code data directory not found. Have you used Claude Code yet?', code: 'ENOENT' };
-    if (err.code === 'EPERM' || err.code === 'EACCES') return { error: 'Permission denied reading Claude Code data. Try running with elevated permissions.', code: err.code };
-    return { error: msg };
-  }
-
-  app.get('/api/data', async (req, res) => {
-    try {
-      if (!cachedData) {
-        cachedData = await require('./parser').parseAllSessions();
-      }
-      res.json(cachedData);
-    } catch (err) {
-      res.status(500).json(friendlyError(err));
-    }
-  });
-
-  app.get('/api/refresh', async (req, res) => {
-    try {
+  const dataRouter = createDataRouter({
+    parseAllSessions: () => require('./parser').parseAllSessions(),
+    refreshSessions: () => {
       delete require.cache[require.resolve('./parser')];
-      cachedData = await require('./parser').parseAllSessions();
-      res.json({ ok: true, sessions: cachedData.sessions.length });
-    } catch (err) {
-      res.status(500).json(friendlyError(err));
-    }
+      return require('./parser').parseAllSessions();
+    },
   });
+
+  app.get('/api/data', dataRouter.getData);
+  app.get('/api/refresh', dataRouter.refresh);
 
   // Serve static dashboard
   app.use(express.static(path.join(__dirname, 'public')));
