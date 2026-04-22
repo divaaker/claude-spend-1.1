@@ -132,8 +132,43 @@ async function parseAllSessions() {
 
   const sessions = [];
   const dailyMap = {};
+  const dailySessionsMap = {};
   const modelMap = {};
   const allPrompts = []; // for "most expensive prompts" across all sessions
+
+  function ensureDailyBucket(date) {
+    if (!dailyMap[date]) {
+      dailyMap[date] = {
+        date,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        totalTokens: 0,
+        cost: 0,
+        sessions: 0,
+        queries: 0,
+      };
+      dailySessionsMap[date] = new Set();
+    }
+    return dailyMap[date];
+  }
+
+  function addDailyQueryUsage(date, sessionId, query) {
+    if (!date || date === 'unknown') return;
+    const bucket = ensureDailyBucket(date);
+    bucket.inputTokens += query.inputTokens;
+    bucket.outputTokens += query.outputTokens;
+    bucket.cacheCreationTokens += query.cacheCreationTokens;
+    bucket.cacheReadTokens += query.cacheReadTokens;
+    bucket.totalTokens += query.totalTokens;
+    bucket.cost += query.cost;
+    bucket.queries += 1;
+    if (!dailySessionsMap[date].has(sessionId)) {
+      dailySessionsMap[date].add(sessionId);
+      bucket.sessions += 1;
+    }
+  }
 
   for (const projectDir of projectDirs) {
     const dir = path.join(projectsDir, projectDir);
@@ -168,8 +203,10 @@ async function parseAllSessions() {
         cost,
       } = sumQueryUsage(queries);
 
-      const firstTimestamp = entries.find(e => e.timestamp)?.timestamp;
-      const date = firstTimestamp ? firstTimestamp.split('T')[0] : 'unknown';
+      const firstTimestamp = entries.find(e => e.timestamp)?.timestamp || null;
+      const lastTimestamp = [...entries].reverse().find(e => e.timestamp)?.timestamp || firstTimestamp;
+      const startDate = firstTimestamp ? firstTimestamp.split('T')[0] : 'unknown';
+      const endDate = lastTimestamp ? lastTimestamp.split('T')[0] : startDate;
 
       // Primary model
       const modelCounts = {};
@@ -196,7 +233,7 @@ async function parseAllSessions() {
             cacheReadTokens: promptCacheRead,
             totalTokens: promptInput + promptOutput + promptCacheCreation + promptCacheRead,
             cost: promptCost,
-            date,
+            date: endDate,
             sessionId,
             model: primaryModel,
           });
@@ -223,8 +260,12 @@ async function parseAllSessions() {
       sessions.push({
         sessionId,
         project: projectDir,
-        date,
-        timestamp: firstTimestamp,
+        date: endDate,
+        startDate,
+        endDate,
+        timestamp: lastTimestamp,
+        startTimestamp: firstTimestamp,
+        endTimestamp: lastTimestamp,
         firstPrompt: firstPrompt.substring(0, 200),
         model: primaryModel,
         queryCount: queries.length,
@@ -237,19 +278,30 @@ async function parseAllSessions() {
         cost,
       });
 
-      // Daily
-      if (date !== 'unknown') {
-        if (!dailyMap[date]) {
-          dailyMap[date] = { date, inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, totalTokens: 0, cost: 0, sessions: 0, queries: 0 };
+      // Daily usage by actual query day (more accurate for long-running sessions).
+      let dailyQueryCount = 0;
+      for (const q of queries) {
+        const qTimestamp = q.assistantTimestamp || q.userTimestamp || lastTimestamp;
+        const qDate = qTimestamp ? qTimestamp.split('T')[0] : 'unknown';
+        if (qDate !== 'unknown') {
+          addDailyQueryUsage(qDate, sessionId, q);
+          dailyQueryCount += 1;
         }
-        dailyMap[date].inputTokens += inputTokens;
-        dailyMap[date].outputTokens += outputTokens;
-        dailyMap[date].cacheCreationTokens += cacheCreationTokens;
-        dailyMap[date].cacheReadTokens += cacheReadTokens;
-        dailyMap[date].totalTokens += totalTokens;
-        dailyMap[date].cost += cost;
-        dailyMap[date].sessions += 1;
-        dailyMap[date].queries += queries.length;
+      }
+      // Fallback when query timestamps are unavailable.
+      if (dailyQueryCount === 0 && endDate !== 'unknown') {
+        const bucket = ensureDailyBucket(endDate);
+        bucket.inputTokens += inputTokens;
+        bucket.outputTokens += outputTokens;
+        bucket.cacheCreationTokens += cacheCreationTokens;
+        bucket.cacheReadTokens += cacheReadTokens;
+        bucket.totalTokens += totalTokens;
+        bucket.cost += cost;
+        bucket.queries += queries.length;
+        if (!dailySessionsMap[endDate].has(sessionId)) {
+          dailySessionsMap[endDate].add(sessionId);
+          bucket.sessions += 1;
+        }
       }
 
       // Model
