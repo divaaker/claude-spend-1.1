@@ -34,6 +34,38 @@ That's it. Opens a dashboard in your browser.
 - Shows token usage per conversation, per day, and per model
 - Surfaces insights like which prompts cost the most and usage patterns
 
+## Architecture
+
+- `src/index.js` - CLI entrypoint (args, port handling, browser auto-open)
+- `src/server.js` - Express app bootstrap and static asset serving
+- `src/server/routes/data.js` - API handlers for `/api/data` and `/api/refresh`
+- `src/contracts/api-schema.js` - stable API response normalization (`meta.apiVersion = "1"`)
+- `src/parser.js` - session parsing orchestration
+- `src/core/parser/pricing.js` - model pricing lookup + query cost math
+- `src/core/parser/aggregators.js` - aggregation helpers for session/grand totals
+- `src/public/index.html` + `src/public/js/app.js` - dashboard UI
+
+### Data flow
+
+1. CLI starts local server.
+2. API reads local Claude files from `~/.claude`.
+3. Parser computes sessions, breakdowns, totals, and insights.
+4. API normalizes response shape.
+5. Frontend fetches `/api/data` and renders charts/tables.
+
+## Development
+
+```bash
+npm install
+npm start
+```
+
+Run tests:
+
+```bash
+npm test
+```
+
 
 ## Options
 
